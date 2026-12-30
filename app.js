@@ -71,10 +71,37 @@ function tools(){
 }
 const moves=()=>[t('Turn left','Поворот влево'),t('Forward','Вперёд'),t('Turn right','Поворот вправо'),t('Step left','Шаг влево'),t('Back','Назад'),t('Step right','Шаг вправо')];
 const keyName=x=>x.replace('Key','').replace('Arrow','');
+const stats=window.DMStats;
+const statsInfo=()=>t(
+  'The developer receives a random browser ID, referral source, visits, game starts, play time, deepest floor and wins.',
+  'Автор получит случайный код браузера, источник перехода и данные о визитах, запусках, времени игры, достигнутом этаже и победах.'
+);
+function statsPrompt(){
+  const el=$('stats-invite');
+  if(!el)return;
+  el.hidden=stats?.state()!=='ask';
+  $('home').classList.toggle('awaiting-statistics',!el.hidden);
+  if(el.hidden){el.replaceChildren();return}
+  el.innerHTML='<h3 id="stats-title">'+t('Share game statistics?','Отправлять статистику автору?')+'</h3>'+
+    '<p>'+statsInfo()+' '+t('You can change this in Settings.','Выбор можно изменить в настройках.')+'</p>'+
+    '<div>'+btn('statsNo','',t('No thanks','Нет, спасибо'))+btn('statsYes','',t('Allow','Разрешить'))+'</div>';
+}
+function statsSetting(){
+  if(!stats)return '';
+  const enabled=stats.state()==='on',blocked=stats.state()==='gpc';
+  const text=blocked?t('Disabled by Global Privacy Control.','Отключено сигналом Global Privacy Control.'):statsInfo();
+  const control=blocked?'':'<button role="switch" aria-checked="'+enabled+'" aria-label="'+t('Game statistics','Игровая статистика')+'" data-action="statsSwitch">'+
+    (enabled?t('On','Вкл.'):t('Off','Выкл.'))+'</button>';
+  return line(t('Game statistics','Игровая статистика')+'<small class="muted">'+text+'</small>',control);
+}
+stats?.watch(()=>{
+  statsPrompt();
+  if(modal==='settings'){settings();panel.querySelector('[data-action="statsSwitch"]')?.focus()}
+});
 function refresh(){
   apply();tools();
   $('home').hidden=!!game;$('game').hidden=!game;
-  $('subtitle').textContent=title();
+  $('subtitle').textContent=title();statsPrompt();
   if(!game){
     const list=[
       ...(auto?[['continue','play',t('Continue','Продолжить'),tr(R.level(auto).name)]]:[]),
@@ -129,11 +156,12 @@ function hud(hit){
 function close(){
   clearInterval(storyTicker);remap=-1;modal='';
   if(panel.open)panel.close();
+  stats?.pause(false);
   if(panel.contains($('toast')))document.querySelector('main').append($('toast'));
   panel.className='';panel.replaceChildren();
 }
 function show(kind,heading,content,opts={}){
-  close();modal=kind;
+  close();modal=kind;stats?.pause(true);
   if(opts.cinema)panel.className='cinema';
   panel.innerHTML=(opts.art?'<div class="banner" style="background-image:url(art/'+opts.art+'.webp)"></div>':'')+
     (opts.fixed?'':btn('close','close','',t('Close','Закрыть'),'close'))+
@@ -143,12 +171,15 @@ function show(kind,heading,content,opts={}){
 const line=(a,b)=>'<div class="line"><span>'+a+'</span>'+b+'</div>';
 const primary=(act,label)=>btn(act,'',label,label,'primary');
 const choice=(act,iconHTML,title,description='',disabled=false)=>'<button class="choice" data-action="'+act+'" '+(disabled?'disabled':'')+'>'+iconHTML+'<div>'+esc(title)+(description?'<small>'+esc(description)+'</small>':'')+'</div></button>';
-function start(s){
+function start(s,mode='resume'){
   close();game=s;fx=null;Atlas.explore(s);refresh();checkpoint();Music.play('start');
+  stats?.start(s,mode);
   if(s.won)film(true);
 }
 function play(op,a,b){
+  const hadWon=game.won;
   const result=R.perform(game,op,a,b);
+  stats?.progress(game,!hadWon&&result.modal==='ending');
   Atlas.explore(game);hud(result.incoming);checkpoint();
   if(result.fx){fx={...result.fx,start:performance.now()};Music.play(fx.type)}
   else if(op!=='turn')Music.play('tick');
@@ -166,7 +197,8 @@ function actionStep(i){
   if(i===0||i===2)play('turn',i-1);else play('move',[0,0,0,3,2,1][i]);
 }
 function map(){
-  mapping=true;Atlas.open(game,prefs.lang,()=>{mapping=false;hud();checkpoint()});
+  mapping=true;stats?.pause(true);
+  Atlas.open(game,prefs.lang,()=>{mapping=false;stats?.pause(false);hud();checkpoint()});
 }
 // A painted vignette for each of the sixteen locations. Time and combat pause here.
 const visions=[
@@ -270,7 +302,7 @@ function settings(){
   show('settings',t('Settings','Настройки'),line(t('Language','Язык'),btn('lang','globe',t('English','Русский')))+line(t('Effects volume','Громкость'),range('volume',0,1))+
     line(t('Text size','Размер текста'),range('text',.85,1.25))+line(t('Brightness','Яркость'),range('bright',.75,1.5))+
     line(t('Mini-map','Мини-карта'),btn('mini','atlas',prefs.mini?t('Show','Показана'):t('Hide','Скрыта')))+
-    '<div class="eyebrow">'+t('Select a key to reassign','Нажмите клавишу для переназначения')+'</div>'+
+    statsSetting()+'<div class="eyebrow">'+t('Select a key to reassign','Нажмите клавишу для переназначения')+'</div>'+
     '<div class="gear">'+moves().map((m,i)=>btn('remap:'+i,'',m+' · '+keyName(prefs.keys[i]))).join('')+'</div>'+group(primary('close',t('Done','Готово'))+btn('resetKeys','',t('Reset keys','Сбросить клавиши'))));
 }
 function help(){
@@ -309,17 +341,19 @@ async function action(code){
   if(a!=='sound')Music.play('tick');
   switch(a){
     case 'close':close();break;
-    case 'quick':if(!replace('fresh'))start(R.create());break;
-    case 'fresh':start(R.create());break;
+    case 'statsYes':case 'statsNo':stats?.choose(a==='statsYes');break;
+    case 'statsSwitch':stats?.choose(stats.state()!=='on');break;
+    case 'quick':if(!replace('fresh'))start(R.create(),'new');break;
+    case 'fresh':start(R.create(),'new');break;
     case 'new':party=R.defaults.map(row=>row.slice());creator();break;
-    case 'begin':if(!replace('custom'))start(R.create(party,difficulty));break;
-    case 'custom':start(R.create(party,difficulty));break;
+    case 'begin':if(!replace('custom'))start(R.create(party,difficulty),'new');break;
+    case 'custom':start(R.create(party,difficulty),'new');break;
     case 'faces':index=i;show('faces',t('Portrait','Портрет'),'<div class="faces">'+Array.from({length:59},(_,n)=>portrait(n,'face:'+n,String(n+1))).join('')+'</div>'+group(btn('creator','',t('Back','Назад'))));break;
     case 'face':party[index][1]=i;creator();break;
     case 'creator':creator();break;
     case 'classes':show('classes',t('Classes','Классы'),R.roles.map(r=>line(tr(r[0]),'<small>'+r[1]+' HP · '+r[2]+' MP<br>'+r[6].map(n=>tr(R.spells[n][0])).join(' · ')+'</small>')).join('')+group(primary('creator',t('Back','Назад'))));break;
     case 'intro':case 'ending':film(a==='ending',i||0);break;
-    case 'home':await checkpoint();game=null;close();auto=await Chronicle.load(0);refresh();break;
+    case 'home':await checkpoint();stats?.end();game=null;close();auto=await Chronicle.load(0);refresh();break;
     case 'continue':case 'resume':{const s=await Chronicle.load(a==='continue'?0:i);if(s)start(s);break}
     case 'lang':prefs.lang=t('ru','en');refresh();if(modal==='settings')settings();break;
     case 'sound':prefs.sound=!prefs.sound;apply();tools();Music.play('tick');break;
