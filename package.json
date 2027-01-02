@@ -1,0 +1,11 @@
+{
+  "name": "beneath-darkmoon",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-web.cjs",
+    "test": "node tests/journey.cjs && node tests/saves.cjs && node tests/metrics.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.0"
+  }
+}

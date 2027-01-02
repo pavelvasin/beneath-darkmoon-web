@@ -34,13 +34,13 @@ const portrait=(n,action,label,extra='')=>{
 };
 const item=n=>'<canvas aria-hidden="true" width="96" height="96" data-gear="'+n+'"></canvas>';
 const itemName=g=>g?tr(R.equipment[g.id][0])+' +'+g.power:t('Unarmed','Без оружия');
-function paintItems(){
-  document.querySelectorAll('canvas[data-gear]').forEach(cv=>{
+function paintItems(root=document){
+  root.querySelectorAll('canvas[data-gear]').forEach(cv=>{
     const image=itemArt(Number(cv.dataset.gear));if(!image)return;
     const ctx=cv.getContext('2d');ctx.clearRect(0,0,96,96);ctx.drawImage(image,0,0);
   });
 }
-addEventListener('itemsready',paintItems);
+addEventListener('itemsready',()=>paintItems());
 function toast(text){
   const out=$('toast');clearTimeout(toastTimer);
   (panel.open?panel:document.querySelector('main')).append(out);
@@ -129,6 +129,7 @@ const labels={
  exit:['Descend','Спуститься'],portal:['Enter portal','Войти в портал'],up:['Go back','Вернуться'],lever:['Pull lever','Потянуть рычаг'],
  loot:['Pick up','Поднять'],trap:['Disarm','Обезвредить'],torch:['Examine','Осмотреть']
 };
+let previousCards='';
 function hud(hit){
   const s=game,l=R.level(s),o=R.object(s),e=R.sight(s)[0];
   $('location').textContent=String(s.floor+1).padStart(2,'0')+'   ·   '+tr(l.name);
@@ -139,7 +140,7 @@ function hud(hit){
   $('focus').textContent=near?t('Attack  ·  Space','Удар  ·  Пробел'):o?tr(labels[o.type])+'  ·  M':'';
   $('focus').dataset.action=near?'best':'use';
   $('rosterHead').innerHTML=t('Adventuring party','Ваш отряд')+'<span>'+t('Rank ','Ур. ')+s.heroes[0].rank+'</span>';
-  $('cards').innerHTML=s.heroes.map((h,i)=>{
+  const cards=s.heroes.map((h,i)=>{
     const tired=h.ready>s.turns,role=R.roles[h.role],info=esc(h.name);
     return '<section class="member '+(!h.hp?'dead':hit?.hero===i?'struck':'')+'">'+portrait(h.face,'bag:'+i,h.name,'<b>'+(h.poison?t('Poison','Яд'):h.hp?h.rank:'†')+'</b>')+
       '<div class="sheet"><div class="hero"><strong>'+info+'</strong><small>'+tr(role[0])+'</small></div>'+
@@ -149,13 +150,19 @@ function hud(hit){
        (tired?'⌛':h.weapon?item(R.equipment[h.weapon.id][1]):'✦')+'<kbd>'+(i+1)+'</kbd></button>'+
       '<button data-action="spells:'+i+'" title="'+t('Abilities','Способности')+'" aria-label="'+t('Abilities','Способности')+' '+info+'">'+item(R.spells[role[6][0]][2])+'<kbd>⇧'+(i+1)+'</kbd></button></div></div></section>';
   }).join('');
+  // Replacing the card nodes also throws away their eight painted icons.
+  if(hit||cards!==previousCards){
+    previousCards=cards;
+    $('cards').innerHTML=cards;
+    paintItems($('cards'));
+  }
   $('status').innerHTML='<span>'+t('Food','Еда')+' '+s.food+' &nbsp; · &nbsp; '+t('Potions','Зелья')+' '+s.potions+(s.ward?' &nbsp; ◇ '+s.ward:'')+'</span>'+btn('wait','',t('Wait · .','Ждать · .'));
   $('feed').innerHTML='<small>'+t('Journal','Дневник')+'<span>'+t('Turn ','Ход ')+s.turns+'</span></small>'+s.log.slice(-2).map(p=>'<div>'+esc(tr(p))+'</div>').join('');
-  Atlas.mini($('radar'),s,prefs.lang);paintItems();
+  if(prefs.mini)Atlas.mini($('radar'),s,prefs.lang);
 }
 function close(){
   clearInterval(storyTicker);remap=-1;modal='';
-  if(panel.open)panel.close();
+  if(panel.open){panel.close();wakeScene()}
   stats?.pause(false);
   if(panel.contains($('toast')))document.querySelector('main').append($('toast'));
   panel.className='';panel.replaceChildren();
@@ -166,19 +173,20 @@ function show(kind,heading,content,opts={}){
   panel.innerHTML=(opts.art?'<div class="banner" style="background-image:url(art/'+opts.art+'.webp)"></div>':'')+
     (opts.fixed?'':btn('close','close','',t('Close','Закрыть'),'close'))+
     '<div class="inside"><h2 id="ptitle">'+esc(heading)+'</h2>'+content+'</div>';
-  panel.showModal();panel.scrollTop=0;paintItems();
+  panel.showModal();panel.scrollTop=0;paintItems(panel);
 }
 const line=(a,b)=>'<div class="line"><span>'+a+'</span>'+b+'</div>';
 const primary=(act,label)=>btn(act,'',label,label,'primary');
 const choice=(act,iconHTML,title,description='',disabled=false)=>'<button class="choice" data-action="'+act+'" '+(disabled?'disabled':'')+'>'+iconHTML+'<div>'+esc(title)+(description?'<small>'+esc(description)+'</small>':'')+'</div></button>';
 function start(s,mode='resume'){
-  close();game=s;fx=null;Atlas.explore(s);refresh();checkpoint();Music.play('start');
+  close();game=s;fx=null;Scene.prepare(s);Atlas.explore(s);refresh();wakeScene();checkpoint();Music.play('start');
   stats?.start(s,mode);
   if(s.won)film(true);
 }
 function play(op,a,b){
-  const hadWon=game.won;
+  const hadWon=game.won,oldFloor=game.floor;
   const result=R.perform(game,op,a,b);
+  if(oldFloor!==game.floor)Scene.prepare(game);
   stats?.progress(game,!hadWon&&result.modal==='ending');
   Atlas.explore(game);hud(result.incoming);checkpoint();
   if(result.fx){fx={...result.fx,start:performance.now()};Music.play(fx.type)}
@@ -198,7 +206,7 @@ function actionStep(i){
 }
 function map(){
   mapping=true;stats?.pause(true);
-  Atlas.open(game,prefs.lang,()=>{mapping=false;stats?.pause(false);hud();checkpoint()});
+  Atlas.open(game,prefs.lang,()=>{mapping=false;stats?.pause(false);hud();wakeScene();checkpoint()});
 }
 // A painted vignette for each of the sixteen locations. Time and combat pause here.
 const visions=[
@@ -233,15 +241,33 @@ function eventDialog(r){
   if(r.modal==='puzzle'||r.modal==='wrong')return show('puzzle',t('Inscribed seal','Печать с надписью'),(r.modal==='wrong'?'<p>'+esc(tr(s.log.at(-1)))+'</p>':'')+'<p>'+esc(tr(o.puzzle.question))+'</p>'+o.puzzle.answers.map((v,i)=>choice('answer:'+i,'✧',tr(v))).join(''));
   show('read',tr(labels[o.type]),'<p>'+esc(tr(r.text))+'</p>'+primary('close',t('Continue','Продолжить')));
 }
-let lastDraw=0;
+// Keep one animation loop. Menus, maps and hidden tabs need no scene callbacks.
+let lastDraw=-Infinity,scheduled=false;
+function wakeScene(){
+  if(!scheduled&&game&&!mapping&&!document.hidden){
+    scheduled=true;requestAnimationFrame(frame);
+  }
+}
 function frame(tm){
-  if(game&&(!panel.open||fx&&tm-fx.start<750)&&!mapping&&!document.hidden&&tm-lastDraw>=32){
+  scheduled=false;
+  if(!game||mapping||document.hidden||(panel.open&&!(fx&&tm-fx.start<750)))return;
+  if(tm-lastDraw>=32){
     lastDraw=tm;
     if(fx&&tm-fx.start>1000)fx=null;
-    Scene.draw($('scene'),game,tm,fx);
+    const state=Scene.draw($('scene'),game,tm,fx);
+    const view=$('frame');
+    if(state==='ready'){
+      if(view.hasAttribute('data-arrival'))view.removeAttribute('data-arrival');
+    }else{
+      const message=state==='loading'?t('Loading…','Загрузка…'):
+        t('Scene unavailable. Reload to retry.','Сцена не загрузилась. Обновите страницу.');
+      if(view.dataset.arrival!==message)view.dataset.arrival=message;
+    }
   }
-  requestAnimationFrame(frame);
+  wakeScene();
 }
+document.addEventListener('visibilitychange',wakeScene);
+addEventListener('pageshow',wakeScene);
 function film(end=false,n=0){
   const text=(end?Campaign.ending:Campaign.intro)[n],last=n===2;
   const sheets=end?['story-DRAGON','story-END','story-END']:['intro','story-NIGHT','story-HERALD'];
@@ -426,5 +452,5 @@ document.addEventListener('keydown',e=>{
 });
 addEventListener('macfullscreenchange',tools);document.addEventListener('fullscreenchange',tools);
 addEventListener('macbrowseropen',()=>{if(game&&!panel.open&&!mapping)camp(true)});
-refresh();requestAnimationFrame(frame);
+refresh();
 Chronicle.load(0).then(s=>{auto=s;if(!game&&!panel.open)refresh()}).catch(()=>toast(t('Autosave unavailable.','Автосохранение недоступно.')));
